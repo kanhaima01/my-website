@@ -1,141 +1,990 @@
-// ===== 导航栏滚动效果 =====
-const header = document.getElementById('header');
-const navLinks = document.querySelectorAll('.nav-link');
-const sections = document.querySelectorAll('section[id]');
+/* ============================================================
+   TradeLog - 交易日志应用
+   ============================================================ */
 
-window.addEventListener('scroll', () => {
-    // 添加/移除 scrolled 类
-    header.classList.toggle('scrolled', window.scrollY > 60);
+// ===== CONSTANTS =====
+var EMOTIONS = {
+    calm:      { emoji: '😌', label: '冷静' },
+    confident: { emoji: '😊', label: '自信' },
+    anxious:   { emoji: '😰', label: '焦虑' },
+    fear:      { emoji: '😨', label: '恐惧' },
+    greedy:    { emoji: '🤑', label: '贪婪' },
+    impulsive: { emoji: '😤', label: '冲动' },
+    hesitant:  { emoji: '😣', label: '犹豫' }
+};
 
-    // 高亮当前 section 的导航链接
-    const scrollY = window.scrollY + 120;
-    sections.forEach(section => {
-        const top = section.offsetTop;
-        const height = section.offsetHeight;
-        const id = section.getAttribute('id');
-        if (scrollY >= top && scrollY < top + height) {
-            navLinks.forEach(link => {
-                link.classList.toggle('active', link.getAttribute('href') === '#' + id);
-            });
-        }
-    });
-});
+// ===== APP STATE =====
+var currentUser = null;
+var trades = [];
+var reviews = [];
+var deleteTargetId = null;
+var deleteTargetType = null;
+var selectedDirection = 'long';
+var selectedEmotion = '';
+var selectedMood = 0;
 
-// ===== 移动端菜单 =====
-const mobileToggle = document.getElementById('mobileToggle');
-const nav = document.getElementById('nav');
+// ===== UTILITY FUNCTIONS =====
 
-mobileToggle.addEventListener('click', () => {
-    nav.classList.toggle('open');
-    mobileToggle.classList.toggle('open');
-});
-
-// 点击导航链接后关闭菜单
-navLinks.forEach(link => {
-    link.addEventListener('click', () => {
-        nav.classList.remove('open');
-        mobileToggle.classList.remove('open');
-    });
-});
-
-// ===== 数字动画 =====
-function animateNumbers() {
-    const stats = document.querySelectorAll('.stat-number[data-target]');
-    stats.forEach(stat => {
-        const target = parseInt(stat.dataset.target);
-        const duration = 2000;
-        const step = target / (duration / 16);
-        let current = 0;
-
-        const timer = setInterval(() => {
-            current += step;
-            if (current >= target) {
-                current = target;
-                clearInterval(timer);
-            }
-            stat.textContent = Math.floor(current);
-        }, 16);
-    });
+function generateId() {
+    return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
 }
 
-// ===== 滚动动画 (Intersection Observer) =====
-function initScrollAnimations() {
-    // 为需要动画的元素添加 fade-up 类
-    const animElements = document.querySelectorAll(
-        '.service-card, .advantage-item, .industry-card, .process-step, ' +
-        '.about-feature, .contact-item, .about-content, .about-visual, ' +
-        '.contact-form-wrapper, .section-header'
-    );
-    animElements.forEach((el, i) => {
-        el.classList.add('fade-up');
-        // 同一组的元素添加延迟
-        const parent = el.parentElement;
-        const siblings = parent.querySelectorAll('.fade-up');
-        const index = Array.from(siblings).indexOf(el);
-        el.style.transitionDelay = `${index * 0.08}s`;
-    });
+async function hashPassword(password) {
+    var encoder = new TextEncoder();
+    var data = encoder.encode(password + '_tradelog_salt_2024');
+    var hash = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hash)).map(function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
 
-    const observer = new IntersectionObserver(
-        (entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    entry.target.classList.add('visible');
-                }
-            });
-        },
-        { threshold: 0.1, rootMargin: '0px 0px -40px 0px' }
-    );
+function formatNumber(n, decimals) {
+    if (decimals === undefined) decimals = 2;
+    if (n === null || n === undefined || isNaN(n)) return '--';
+    var sign = n > 0 ? '+' : '';
+    return sign + n.toFixed(decimals);
+}
 
-    document.querySelectorAll('.fade-up').forEach(el => observer.observe(el));
+function todayStr() {
+    var d = new Date();
+    return d.getFullYear() + '-' +
+        String(d.getMonth() + 1).padStart(2, '0') + '-' +
+        String(d.getDate()).padStart(2, '0');
+}
 
-    // 数字动画触发
-    const heroStats = document.querySelector('.hero-stats');
-    if (heroStats) {
-        const numObserver = new IntersectionObserver(
-            (entries) => {
-                if (entries[0].isIntersecting) {
-                    animateNumbers();
-                    numObserver.disconnect();
-                }
-            },
-            { threshold: 0.5 }
-        );
-        numObserver.observe(heroStats);
+function escapeHtml(str) {
+    var div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+}
+
+function showToast(message, type) {
+    if (!type) type = 'info';
+    var container = document.getElementById('toast-container');
+    var toast = document.createElement('div');
+    toast.className = 'toast ' + type;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(function() {
+        toast.classList.add('fade-out');
+        setTimeout(function() { toast.remove(); }, 300);
+    }, 2500);
+}
+
+function calculatePnl(direction, entryPrice, exitPrice, size) {
+    if (direction === 'long') {
+        return (exitPrice - entryPrice) * size;
+    } else {
+        return (entryPrice - exitPrice) * size;
     }
 }
 
-// ===== 表单提交 =====
-const contactForm = document.getElementById('contactForm');
-if (contactForm) {
-    contactForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const btn = contactForm.querySelector('button[type="submit"]');
-        const originalText = btn.textContent;
-        btn.textContent = '提交成功！';
-        btn.style.background = '#10b981';
-        btn.disabled = true;
+// ===== AUTH FUNCTIONS =====
 
-        setTimeout(() => {
-            btn.textContent = originalText;
-            btn.style.background = '';
-            btn.disabled = false;
-            contactForm.reset();
-        }, 3000);
+function getUsers() {
+    return JSON.parse(localStorage.getItem('tradelog_users') || '[]');
+}
+
+function saveUsers(users) {
+    localStorage.setItem('tradelog_users', JSON.stringify(users));
+}
+
+async function doLogin(username, password) {
+    var users = getUsers();
+    var hash = await hashPassword(password);
+    var user = users.find(function(u) { return u.username === username && u.passwordHash === hash; });
+    if (!user) return false;
+    currentUser = username;
+    localStorage.setItem('tradelog_current_user', username);
+    return true;
+}
+
+async function doRegister(username, password) {
+    var users = getUsers();
+    if (users.find(function(u) { return u.username === username; })) return false;
+    var hash = await hashPassword(password);
+    users.push({ username: username, passwordHash: hash });
+    saveUsers(users);
+    currentUser = username;
+    localStorage.setItem('tradelog_current_user', username);
+    return true;
+}
+
+function doLogout() {
+    currentUser = null;
+    localStorage.removeItem('tradelog_current_user');
+    trades = [];
+    reviews = [];
+    document.getElementById('auth-screen').classList.remove('hidden');
+    document.getElementById('app').classList.add('hidden');
+}
+
+function checkAuth() {
+    var saved = localStorage.getItem('tradelog_current_user');
+    if (saved) {
+        var users = getUsers();
+        if (users.find(function(u) { return u.username === saved; })) {
+            currentUser = saved;
+            return true;
+        }
+    }
+    return false;
+}
+
+// ===== DATA STORAGE =====
+
+function loadTrades() {
+    trades = JSON.parse(localStorage.getItem('tradelog_trades_' + currentUser) || '[]');
+}
+
+function saveTrades() {
+    localStorage.setItem('tradelog_trades_' + currentUser, JSON.stringify(trades));
+}
+
+function loadReviews() {
+    reviews = JSON.parse(localStorage.getItem('tradelog_reviews_' + currentUser) || '[]');
+}
+
+function saveReviews() {
+    localStorage.setItem('tradelog_reviews_' + currentUser, JSON.stringify(reviews));
+}
+
+// ===== STATISTICS =====
+
+function calculateStats() {
+    if (trades.length === 0) {
+        return { total: 0, winRate: 0, totalPnl: 0, avgPnl: 0, profitFactor: 0, maxWin: 0, maxLoss: 0, days: 0 };
+    }
+    var wins = trades.filter(function(t) { return t.pnl > 0; });
+    var losses = trades.filter(function(t) { return t.pnl < 0; });
+    var totalPnl = trades.reduce(function(s, t) { return s + t.pnl; }, 0);
+    var avgWin = wins.length > 0 ? wins.reduce(function(s, t) { return s + t.pnl; }, 0) / wins.length : 0;
+    var avgLoss = losses.length > 0 ? Math.abs(losses.reduce(function(s, t) { return s + t.pnl; }, 0) / losses.length) : 0;
+
+    return {
+        total: trades.length,
+        winRate: wins.length / trades.length * 100,
+        totalPnl: totalPnl,
+        avgPnl: totalPnl / trades.length,
+        profitFactor: avgLoss > 0 ? avgWin / avgLoss : (avgWin > 0 ? Infinity : 0),
+        maxWin: wins.length > 0 ? Math.max.apply(null, wins.map(function(t) { return t.pnl; })) : 0,
+        maxLoss: losses.length > 0 ? Math.min.apply(null, losses.map(function(t) { return t.pnl; })) : 0,
+        days: new Set(trades.map(function(t) { return t.date; })).size
+    };
+}
+
+function getEmotionStats() {
+    var stats = {};
+    for (var key in EMOTIONS) {
+        stats[key] = { total: 0, wins: 0, totalPnl: 0 };
+    }
+    trades.forEach(function(t) {
+        if (stats[t.emotion]) {
+            stats[t.emotion].total++;
+            if (t.pnl > 0) stats[t.emotion].wins++;
+            stats[t.emotion].totalPnl += t.pnl;
+        }
+    });
+    return stats;
+}
+
+// ===== CHART DRAWING =====
+
+function setupCanvas(canvas) {
+    var dpr = window.devicePixelRatio || 1;
+    var rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    canvas.style.width = rect.width + 'px';
+    canvas.style.height = rect.height + 'px';
+    var ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    return { ctx: ctx, width: rect.width, height: rect.height };
+}
+
+function drawPnLChart() {
+    var canvas = document.getElementById('pnl-chart');
+    var emptyEl = document.getElementById('pnl-chart-empty');
+    if (trades.length === 0) {
+        canvas.style.display = 'none';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+    canvas.style.display = 'block';
+    emptyEl.classList.add('hidden');
+
+    var setup = setupCanvas(canvas);
+    var ctx = setup.ctx, width = setup.width, height = setup.height;
+    var pad = { top: 20, right: 20, bottom: 30, left: 60 };
+    var chartW = width - pad.left - pad.right;
+    var chartH = height - pad.top - pad.bottom;
+
+    var sorted = trades.slice().sort(function(a, b) {
+        return a.date.localeCompare(b.date) || a.createdAt - b.createdAt;
+    });
+
+    var cum = 0;
+    var points = [0];
+    sorted.forEach(function(t) { cum += t.pnl; points.push(cum); });
+
+    var maxVal = Math.max.apply(null, points.concat([0]));
+    var minVal = Math.min.apply(null, points.concat([0]));
+    var range = maxVal - minVal || 1;
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Grid lines
+    ctx.strokeStyle = 'rgba(42,53,72,0.5)';
+    ctx.lineWidth = 1;
+    var gridLines = 5;
+    for (var i = 0; i <= gridLines; i++) {
+        var y = pad.top + (chartH / gridLines) * i;
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(width - pad.right, y); ctx.stroke();
+        var val = maxVal - (range / gridLines) * i;
+        ctx.fillStyle = '#64748b';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(val.toFixed(0), pad.left - 8, y + 4);
+    }
+
+    // Zero line
+    if (minVal < 0 && maxVal > 0) {
+        var zeroY = pad.top + chartH * (maxVal / range);
+        ctx.strokeStyle = 'rgba(148,163,184,0.4)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(pad.left, zeroY); ctx.lineTo(width - pad.right, zeroY); ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    function getX(idx) { return pad.left + (idx / (points.length - 1)) * chartW; }
+    function getY(v) { return pad.top + chartH * ((maxVal - v) / range); }
+
+    // Line
+    ctx.strokeStyle = cum >= 0 ? '#22c55e' : '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    points.forEach(function(v, idx) {
+        var x = getX(idx), yy = getY(v);
+        if (idx === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    });
+    ctx.stroke();
+
+    // Gradient fill
+    var gradient = ctx.createLinearGradient(0, pad.top, 0, height - pad.bottom);
+    if (cum >= 0) {
+        gradient.addColorStop(0, 'rgba(34,197,94,0.2)');
+        gradient.addColorStop(1, 'rgba(34,197,94,0.01)');
+    } else {
+        gradient.addColorStop(0, 'rgba(239,68,68,0.01)');
+        gradient.addColorStop(1, 'rgba(239,68,68,0.2)');
+    }
+    ctx.lineTo(getX(points.length - 1), height - pad.bottom);
+    ctx.lineTo(pad.left, height - pad.bottom);
+    ctx.closePath();
+    ctx.fillStyle = gradient;
+    ctx.fill();
+
+    // Data points
+    points.forEach(function(v, idx) {
+        if (idx === 0) return;
+        ctx.beginPath();
+        ctx.arc(getX(idx), getY(v), 3, 0, Math.PI * 2);
+        ctx.fillStyle = v >= 0 ? '#22c55e' : '#ef4444';
+        ctx.fill();
     });
 }
 
-// ===== 平滑滚动 (兼容性增强) =====
-document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-    anchor.addEventListener('click', function (e) {
+function drawEmotionChart() {
+    var canvas = document.getElementById('emotion-chart');
+    var emptyEl = document.getElementById('emotion-chart-empty');
+    if (trades.length === 0) {
+        canvas.style.display = 'none';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+    canvas.style.display = 'block';
+    emptyEl.classList.add('hidden');
+
+    var setup = setupCanvas(canvas);
+    var ctx = setup.ctx, width = setup.width, height = setup.height;
+    var emotionStats = getEmotionStats();
+
+    var activeEmotions = [];
+    for (var key in emotionStats) {
+        if (emotionStats[key].total > 0) {
+            activeEmotions.push([key, emotionStats[key]]);
+        }
+    }
+    if (activeEmotions.length === 0) {
+        canvas.style.display = 'none';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+
+    var pad = { top: 20, right: 20, bottom: 50, left: 40 };
+    var chartW = width - pad.left - pad.right;
+    var chartH = height - pad.top - pad.bottom;
+    var barCount = activeEmotions.length;
+    var barGap = 12;
+    var barWidth = Math.min(40, (chartW - barGap * (barCount + 1)) / barCount);
+    var totalBarsWidth = barCount * barWidth + (barCount - 1) * barGap;
+    var startX = pad.left + (chartW - totalBarsWidth) / 2;
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Grid
+    ctx.strokeStyle = 'rgba(42,53,72,0.5)';
+    ctx.lineWidth = 1;
+    for (var i = 0; i <= 4; i++) {
+        var y = pad.top + (chartH / 4) * i;
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(width - pad.right, y); ctx.stroke();
+        ctx.fillStyle = '#64748b';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText((100 - 25 * i) + '%', pad.left - 8, y + 4);
+    }
+
+    // Bars
+    activeEmotions.forEach(function(item, i) {
+        var eKey = item[0], stats = item[1];
+        var winRate = stats.total > 0 ? (stats.wins / stats.total * 100) : 0;
+        var x = startX + i * (barWidth + barGap);
+        var barH = (winRate / 100) * chartH;
+        var y = pad.top + chartH - barH;
+
+        var grad = ctx.createLinearGradient(x, y, x, pad.top + chartH);
+        if (winRate >= 50) {
+            grad.addColorStop(0, 'rgba(34,197,94,0.8)');
+            grad.addColorStop(1, 'rgba(34,197,94,0.3)');
+        } else {
+            grad.addColorStop(0, 'rgba(239,68,68,0.8)');
+            grad.addColorStop(1, 'rgba(239,68,68,0.3)');
+        }
+        ctx.fillStyle = grad;
+
+        var r = Math.min(4, barWidth / 2);
+        ctx.beginPath();
+        ctx.moveTo(x, pad.top + chartH);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.lineTo(x + barWidth - r, y);
+        ctx.quadraticCurveTo(x + barWidth, y, x + barWidth, y + r);
+        ctx.lineTo(x + barWidth, pad.top + chartH);
+        ctx.closePath();
+        ctx.fill();
+
+        // Win rate label
+        ctx.fillStyle = '#f1f5f9';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        if (barH > 20) ctx.fillText(winRate.toFixed(0) + '%', x + barWidth / 2, y + 14);
+
+        // Emotion label
+        var emotion = EMOTIONS[eKey];
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '16px sans-serif';
+        ctx.fillText(emotion.emoji, x + barWidth / 2, height - pad.bottom + 20);
+        ctx.font = '10px sans-serif';
+        ctx.fillText(emotion.label, x + barWidth / 2, height - pad.bottom + 36);
+        ctx.font = '9px sans-serif';
+        ctx.fillStyle = '#64748b';
+        ctx.fillText('(' + stats.total + ')', x + barWidth / 2, height - pad.bottom + 48);
+    });
+}
+
+// ===== UI RENDERING =====
+
+function renderDashboard() {
+    var stats = calculateStats();
+
+    document.getElementById('stat-total').textContent = stats.total;
+
+    var winrateEl = document.getElementById('stat-winrate');
+    winrateEl.textContent = stats.total > 0 ? stats.winRate.toFixed(1) + '%' : '0%';
+    winrateEl.className = 'stat-value' + (stats.winRate >= 50 ? ' profit' : (stats.winRate > 0 ? ' loss' : ''));
+
+    var pnlEl = document.getElementById('stat-pnl');
+    pnlEl.textContent = formatNumber(stats.totalPnl);
+    pnlEl.className = 'stat-value' + (stats.totalPnl > 0 ? ' profit' : (stats.totalPnl < 0 ? ' loss' : ''));
+
+    var avgEl = document.getElementById('stat-avg');
+    avgEl.textContent = formatNumber(stats.avgPnl);
+    avgEl.className = 'stat-value' + (stats.avgPnl > 0 ? ' profit' : (stats.avgPnl < 0 ? ' loss' : ''));
+
+    var ratioEl = document.getElementById('stat-ratio');
+    if (stats.profitFactor === Infinity) {
+        ratioEl.textContent = '∞'; ratioEl.className = 'stat-value profit';
+    } else if (stats.profitFactor === 0) {
+        ratioEl.textContent = '--'; ratioEl.className = 'stat-value';
+    } else {
+        ratioEl.textContent = stats.profitFactor.toFixed(2);
+        ratioEl.className = 'stat-value' + (stats.profitFactor >= 1 ? ' profit' : ' loss');
+    }
+
+    document.getElementById('stat-maxwin').textContent = formatNumber(stats.maxWin);
+    document.getElementById('stat-maxloss').textContent = formatNumber(stats.maxLoss);
+    document.getElementById('stat-days').textContent = stats.days;
+
+    drawPnLChart();
+    drawEmotionChart();
+    renderRecentTrades();
+}
+
+function renderRecentTrades() {
+    var tbody = document.getElementById('recent-trades-tbody');
+    var emptyEl = document.getElementById('recent-empty');
+    var sorted = trades.slice().sort(function(a, b) {
+        return b.date.localeCompare(a.date) || b.createdAt - a.createdAt;
+    });
+    var recent = sorted.slice(0, 5);
+
+    if (recent.length === 0) {
+        tbody.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+    emptyEl.classList.add('hidden');
+    tbody.innerHTML = recent.map(function(t) {
+        var emotion = EMOTIONS[t.emotion] || { emoji: '❓', label: '未知' };
+        return '<tr>' +
+            '<td>' + t.date + '</td>' +
+            '<td><strong>' + escapeHtml(t.symbol) + '</strong></td>' +
+            '<td><span class="direction-tag ' + t.direction + '">' + (t.direction === 'long' ? '做多 ↑' : '做空 ↓') + '</span></td>' +
+            '<td>' + t.entryPrice + '</td>' +
+            '<td>' + t.exitPrice + '</td>' +
+            '<td>' + t.size + '</td>' +
+            '<td class="' + (t.pnl >= 0 ? 'pnl-positive' : 'pnl-negative') + '">' + formatNumber(t.pnl) + '</td>' +
+            '<td>' + emotion.emoji + ' ' + emotion.label + '</td>' +
+            '</tr>';
+    }).join('');
+}
+
+function renderTrades() {
+    var tbody = document.getElementById('trades-tbody');
+    var emptyEl = document.getElementById('trades-empty');
+
+    var filtered = trades.slice();
+    var dirFilter = document.getElementById('filter-direction').value;
+    var emotionFilter = document.getElementById('filter-emotion').value;
+    var resultFilter = document.getElementById('filter-result').value;
+    var symbolFilter = document.getElementById('filter-symbol').value.trim().toLowerCase();
+
+    if (dirFilter) filtered = filtered.filter(function(t) { return t.direction === dirFilter; });
+    if (emotionFilter) filtered = filtered.filter(function(t) { return t.emotion === emotionFilter; });
+    if (resultFilter === 'win') filtered = filtered.filter(function(t) { return t.pnl > 0; });
+    else if (resultFilter === 'loss') filtered = filtered.filter(function(t) { return t.pnl <= 0; });
+    if (symbolFilter) filtered = filtered.filter(function(t) { return t.symbol.toLowerCase().indexOf(symbolFilter) >= 0; });
+
+    filtered.sort(function(a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+    emptyEl.classList.add('hidden');
+    tbody.innerHTML = filtered.map(function(t) {
+        var emotion = EMOTIONS[t.emotion] || { emoji: '❓', label: '未知' };
+        return '<tr>' +
+            '<td>' + t.date + '</td>' +
+            '<td><strong>' + escapeHtml(t.symbol) + '</strong></td>' +
+            '<td><span class="direction-tag ' + t.direction + '">' + (t.direction === 'long' ? '做多 ↑' : '做空 ↓') + '</span></td>' +
+            '<td>' + t.entryPrice + '</td>' +
+            '<td>' + t.exitPrice + '</td>' +
+            '<td>' + t.size + '</td>' +
+            '<td class="' + (t.pnl >= 0 ? 'pnl-positive' : 'pnl-negative') + '">' + formatNumber(t.pnl) + '</td>' +
+            '<td>' + emotion.emoji + ' ' + emotion.label + '</td>' +
+            '<td class="td-note" title="' + escapeHtml(t.note || '') + '">' + escapeHtml(t.note || '--') + '</td>' +
+            '<td><div class="td-actions">' +
+                '<button class="btn-icon edit" onclick="editTrade(\'' + t.id + '\')" title="编辑">' +
+                    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>' +
+                '</button>' +
+                '<button class="btn-icon delete" onclick="confirmDeleteTrade(\'' + t.id + '\')" title="删除">' +
+                    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+                '</button>' +
+            '</div></td>' +
+            '</tr>';
+    }).join('');
+}
+
+function renderReviews() {
+    var listEl = document.getElementById('reviews-list');
+    var emptyEl = document.getElementById('reviews-empty');
+
+    var filtered = reviews.slice();
+    var search = document.getElementById('review-search').value.trim().toLowerCase();
+    var month = document.getElementById('review-month').value;
+
+    if (search) {
+        filtered = filtered.filter(function(r) {
+            return r.content.toLowerCase().indexOf(search) >= 0 ||
+                   (r.lessons && r.lessons.toLowerCase().indexOf(search) >= 0);
+        });
+    }
+    if (month) {
+        filtered = filtered.filter(function(r) { return r.date.indexOf(month) === 0; });
+    }
+    filtered.sort(function(a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+    emptyEl.classList.add('hidden');
+    listEl.innerHTML = filtered.map(function(r) {
+        var stars = '';
+        for (var i = 1; i <= 5; i++) stars += (i <= r.mood ? '★' : '☆');
+        var preview = r.content.length > 120 ? r.content.substring(0, 120) + '...' : r.content;
+        return '<div class="review-card" data-id="' + r.id + '">' +
+            '<div class="review-card-header">' +
+                '<span class="review-date">' + r.date + '</span>' +
+                '<span class="review-stars">' + stars + '</span>' +
+                '<div class="review-card-actions">' +
+                    '<button class="btn-icon edit" onclick="editReview(\'' + r.id + '\')" title="编辑">' +
+                        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>' +
+                    '</button>' +
+                    '<button class="btn-icon delete" onclick="confirmDeleteReview(\'' + r.id + '\')" title="删除">' +
+                        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+                    '</button>' +
+                '</div>' +
+            '</div>' +
+            '<div class="review-card-body" onclick="viewReview(\'' + r.id + '\')">' +
+                '<p class="review-preview">' + escapeHtml(preview) + '</p>' +
+                (r.lessons ? '<div class="review-lessons-tag">💡 经验教训</div>' : '') +
+            '</div>' +
+        '</div>';
+    }).join('');
+}
+
+// ===== VIEW & MODAL MANAGEMENT =====
+
+function switchView(viewName) {
+    document.querySelectorAll('.view').forEach(function(v) { v.classList.add('hidden'); });
+    document.getElementById('view-' + viewName).classList.remove('hidden');
+
+    document.querySelectorAll('.nav-btn').forEach(function(btn) {
+        btn.classList.toggle('active', btn.dataset.view === viewName);
+    });
+
+    document.getElementById('mobile-nav').classList.add('hidden');
+
+    // Update FAB visibility based on current view
+    var fab = document.getElementById('fab-add');
+    if (viewName === 'trades' || viewName === 'reviews') {
+        fab.style.display = '';
+        fab.onclick = function() {
+            if (viewName === 'trades') openTradeModal();
+            else openReviewModal();
+        };
+    }
+
+    if (viewName === 'dashboard') renderDashboard();
+    else if (viewName === 'trades') renderTrades();
+    else if (viewName === 'reviews') renderReviews();
+}
+
+function openTradeModal(trade) {
+    var modal = document.getElementById('trade-modal');
+    var title = document.getElementById('modal-title');
+    document.getElementById('trade-form').reset();
+    document.getElementById('trade-id').value = '';
+
+    if (trade) {
+        title.textContent = '编辑交易';
+        document.getElementById('trade-id').value = trade.id;
+        document.getElementById('trade-date').value = trade.date;
+        document.getElementById('trade-symbol').value = trade.symbol;
+        document.getElementById('trade-entry').value = trade.entryPrice;
+        document.getElementById('trade-exit').value = trade.exitPrice;
+        document.getElementById('trade-size').value = trade.size;
+        document.getElementById('trade-note').value = trade.note || '';
+        selectedDirection = trade.direction;
+        selectedEmotion = trade.emotion;
+    } else {
+        title.textContent = '新增交易';
+        document.getElementById('trade-date').value = todayStr();
+        selectedDirection = 'long';
+        selectedEmotion = '';
+    }
+
+    document.querySelectorAll('.dir-btn').forEach(function(btn) {
+        btn.classList.toggle('active', btn.dataset.dir === selectedDirection);
+    });
+    document.querySelectorAll('.emotion-btn').forEach(function(btn) {
+        btn.classList.toggle('active', btn.dataset.emotion === selectedEmotion);
+    });
+    updatePnlPreview();
+    modal.classList.remove('hidden');
+}
+
+function closeTradeModal() {
+    document.getElementById('trade-modal').classList.add('hidden');
+}
+
+function openReviewModal(review) {
+    var modal = document.getElementById('review-modal');
+    var title = document.getElementById('review-modal-title');
+    document.getElementById('review-form').reset();
+    document.getElementById('review-id').value = '';
+
+    if (review) {
+        title.textContent = '编辑复盘';
+        document.getElementById('review-id').value = review.id;
+        document.getElementById('review-date').value = review.date;
+        document.getElementById('review-content').value = review.content;
+        document.getElementById('review-lessons').value = review.lessons || '';
+        selectedMood = review.mood;
+    } else {
+        title.textContent = '写复盘';
+        document.getElementById('review-date').value = todayStr();
+        selectedMood = 3;
+    }
+    updateMoodStars();
+    modal.classList.remove('hidden');
+}
+
+function closeReviewModal() {
+    document.getElementById('review-modal').classList.add('hidden');
+}
+
+function openReviewDetail(review) {
+    var modal = document.getElementById('review-detail-modal');
+    var stars = '';
+    for (var i = 1; i <= 5; i++) stars += (i <= review.mood ? '★' : '☆');
+
+    document.getElementById('review-detail-date').textContent = review.date + ' 复盘';
+    document.getElementById('review-detail-body').innerHTML =
+        '<div class="detail-mood"><span class="detail-label">今日心情</span><span class="review-stars">' + stars + '</span></div>' +
+        '<div class="detail-section"><span class="detail-label">今日总结</span><div class="detail-content">' + escapeHtml(review.content).replace(/\n/g, '<br>') + '</div></div>' +
+        (review.lessons ? '<div class="detail-section"><span class="detail-label">💡 经验教训</span><div class="detail-content">' + escapeHtml(review.lessons).replace(/\n/g, '<br>') + '</div></div>' : '');
+
+    modal.dataset.reviewId = review.id;
+    modal.classList.remove('hidden');
+}
+
+function closeReviewDetail() {
+    document.getElementById('review-detail-modal').classList.add('hidden');
+}
+
+function updatePnlPreview() {
+    var entry = parseFloat(document.getElementById('trade-entry').value);
+    var exit = parseFloat(document.getElementById('trade-exit').value);
+    var size = parseFloat(document.getElementById('trade-size').value);
+    var el = document.getElementById('pnl-preview-value');
+    if (!isNaN(entry) && !isNaN(exit) && !isNaN(size) && entry > 0 && size > 0) {
+        var pnl = calculatePnl(selectedDirection, entry, exit, size);
+        el.textContent = formatNumber(pnl);
+        el.className = pnl >= 0 ? 'positive' : 'negative';
+    } else {
+        el.textContent = '--';
+        el.className = '';
+    }
+}
+
+function updateMoodStars() {
+    document.querySelectorAll('#mood-stars .star').forEach(function(star) {
+        var val = parseInt(star.dataset.value);
+        star.classList.toggle('active', val <= selectedMood);
+    });
+}
+
+// ===== GLOBAL CLICK HANDLERS =====
+
+window.editTrade = function(id) {
+    var trade = trades.find(function(t) { return t.id === id; });
+    if (trade) openTradeModal(trade);
+};
+
+window.confirmDeleteTrade = function(id) {
+    deleteTargetId = id;
+    deleteTargetType = 'trade';
+    document.getElementById('delete-modal').classList.remove('hidden');
+};
+
+window.editReview = function(id) {
+    var review = reviews.find(function(r) { return r.id === id; });
+    if (review) openReviewModal(review);
+};
+
+window.confirmDeleteReview = function(id) {
+    deleteTargetId = id;
+    deleteTargetType = 'review';
+    document.getElementById('delete-modal').classList.remove('hidden');
+};
+
+window.viewReview = function(id) {
+    var review = reviews.find(function(r) { return r.id === id; });
+    if (review) openReviewDetail(review);
+};
+
+// ===== ENTER APP =====
+
+function enterApp() {
+    document.getElementById('auth-screen').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    document.getElementById('user-display').textContent = currentUser;
+    var mobileDisplay = document.getElementById('mobile-user-display');
+    if (mobileDisplay) mobileDisplay.textContent = currentUser;
+    loadTrades();
+    loadReviews();
+    switchView('dashboard');
+}
+
+// ===== INIT & EVENT LISTENERS =====
+
+document.addEventListener('DOMContentLoaded', function() {
+    // Auth tabs
+    document.querySelectorAll('.auth-tab').forEach(function(tab) {
+        tab.addEventListener('click', function() {
+            document.querySelectorAll('.auth-tab').forEach(function(t) { t.classList.remove('active'); });
+            tab.classList.add('active');
+            var isLogin = tab.dataset.tab === 'login';
+            document.getElementById('login-form').classList.toggle('hidden', !isLogin);
+            document.getElementById('register-form').classList.toggle('hidden', isLogin);
+        });
+    });
+
+    // Login
+    document.getElementById('login-form').addEventListener('submit', async function(e) {
         e.preventDefault();
-        const target = document.querySelector(this.getAttribute('href'));
-        if (target) {
-            const offset = 80;
-            const top = target.getBoundingClientRect().top + window.scrollY - offset;
-            window.scrollTo({ top, behavior: 'smooth' });
+        var username = document.getElementById('login-username').value.trim();
+        var password = document.getElementById('login-password').value;
+        if (!username || !password) return showToast('请填写用户名和密码', 'error');
+        var ok = await doLogin(username, password);
+        if (ok) { showToast('登录成功', 'success'); enterApp(); }
+        else { showToast('用户名或密码错误', 'error'); }
+    });
+
+    // Register
+    document.getElementById('register-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        var username = document.getElementById('reg-username').value.trim();
+        var password = document.getElementById('reg-password').value;
+        var confirm = document.getElementById('reg-confirm').value;
+        if (!username || !password) return showToast('请填写用户名和密码', 'error');
+        if (username.length < 2) return showToast('用户名至少2个字符', 'error');
+        if (password.length < 6) return showToast('密码至少6位', 'error');
+        if (password !== confirm) return showToast('两次密码不一致', 'error');
+        var ok = await doRegister(username, password);
+        if (ok) { showToast('注册成功', 'success'); enterApp(); }
+        else { showToast('用户名已存在', 'error'); }
+    });
+
+    // Nav buttons
+    document.querySelectorAll('.nav-btn[data-view]').forEach(function(btn) {
+        btn.addEventListener('click', function() { switchView(btn.dataset.view); });
+    });
+    document.querySelectorAll('.btn-link[data-view]').forEach(function(btn) {
+        btn.addEventListener('click', function() { switchView(btn.dataset.view); });
+    });
+
+    // Logout
+    document.getElementById('logout-btn').addEventListener('click', doLogout);
+    var mobileLogout = document.getElementById('mobile-logout-btn');
+    if (mobileLogout) mobileLogout.addEventListener('click', doLogout);
+
+    // Mobile menu
+    document.getElementById('mobile-menu-btn').addEventListener('click', function() {
+        document.getElementById('mobile-nav').classList.toggle('hidden');
+    });
+
+    // Add trade buttons
+    document.getElementById('add-trade-btn').addEventListener('click', function() { openTradeModal(); });
+    document.getElementById('fab-add').addEventListener('click', function() { openTradeModal(); });
+
+    // Add review button
+    var addReviewBtn = document.getElementById('add-review-btn');
+    if (addReviewBtn) addReviewBtn.addEventListener('click', function() { openReviewModal(); });
+
+    // Trade modal close
+    document.getElementById('modal-close-btn').addEventListener('click', closeTradeModal);
+    document.querySelectorAll('.modal-cancel').forEach(function(btn) { btn.addEventListener('click', closeTradeModal); });
+    document.querySelector('#trade-modal .modal-overlay').addEventListener('click', closeTradeModal);
+
+    // Review modal close
+    document.querySelectorAll('.review-modal-close, .review-modal-cancel').forEach(function(btn) { btn.addEventListener('click', closeReviewModal); });
+    var reviewOverlay = document.querySelector('#review-modal .modal-overlay');
+    if (reviewOverlay) reviewOverlay.addEventListener('click', closeReviewModal);
+
+    // Review detail modal close
+    document.querySelectorAll('.review-detail-close').forEach(function(btn) { btn.addEventListener('click', closeReviewDetail); });
+    var detailOverlay = document.querySelector('#review-detail-modal .modal-overlay');
+    if (detailOverlay) detailOverlay.addEventListener('click', closeReviewDetail);
+
+    // Review detail edit/delete
+    var detailEditBtn = document.getElementById('review-detail-edit');
+    if (detailEditBtn) {
+        detailEditBtn.addEventListener('click', function() {
+            var id = document.getElementById('review-detail-modal').dataset.reviewId;
+            var review = reviews.find(function(r) { return r.id === id; });
+            closeReviewDetail();
+            if (review) openReviewModal(review);
+        });
+    }
+    var detailDeleteBtn = document.getElementById('review-detail-delete');
+    if (detailDeleteBtn) {
+        detailDeleteBtn.addEventListener('click', function() {
+            var id = document.getElementById('review-detail-modal').dataset.reviewId;
+            closeReviewDetail();
+            deleteTargetId = id;
+            deleteTargetType = 'review';
+            document.getElementById('delete-modal').classList.remove('hidden');
+        });
+    }
+
+    // Delete confirm
+    document.getElementById('confirm-delete-btn').addEventListener('click', function() {
+        if (deleteTargetType === 'trade') {
+            trades = trades.filter(function(t) { return t.id !== deleteTargetId; });
+            saveTrades();
+            renderTrades();
+            renderDashboard();
+            showToast('交易记录已删除', 'success');
+        } else if (deleteTargetType === 'review') {
+            reviews = reviews.filter(function(r) { return r.id !== deleteTargetId; });
+            saveReviews();
+            renderReviews();
+            showToast('复盘记录已删除', 'success');
+        }
+        deleteTargetId = null;
+        deleteTargetType = null;
+        document.getElementById('delete-modal').classList.add('hidden');
+    });
+    document.querySelectorAll('.delete-cancel').forEach(function(btn) {
+        btn.addEventListener('click', function() { document.getElementById('delete-modal').classList.add('hidden'); });
+    });
+    document.querySelector('#delete-modal .modal-overlay').addEventListener('click', function() {
+        document.getElementById('delete-modal').classList.add('hidden');
+    });
+
+    // Direction toggle
+    document.querySelectorAll('.dir-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            selectedDirection = btn.dataset.dir;
+            document.querySelectorAll('.dir-btn').forEach(function(b) { b.classList.remove('active'); });
+            btn.classList.add('active');
+            updatePnlPreview();
+        });
+    });
+
+    // Emotion buttons
+    document.querySelectorAll('.emotion-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            selectedEmotion = btn.dataset.emotion;
+            document.querySelectorAll('.emotion-btn').forEach(function(b) { b.classList.remove('active'); });
+            btn.classList.add('active');
+        });
+    });
+
+    // Mood stars
+    document.querySelectorAll('#mood-stars .star').forEach(function(star) {
+        star.addEventListener('click', function() {
+            selectedMood = parseInt(star.dataset.value);
+            updateMoodStars();
+        });
+    });
+
+    // PnL preview live update
+    ['trade-entry', 'trade-exit', 'trade-size'].forEach(function(id) {
+        document.getElementById(id).addEventListener('input', updatePnlPreview);
+    });
+
+    // Trade form submit
+    document.getElementById('trade-form').addEventListener('submit', function(e) {
+        e.preventDefault();
+        if (!selectedEmotion) return showToast('请选择交易情绪', 'error');
+
+        var id = document.getElementById('trade-id').value;
+        var date = document.getElementById('trade-date').value;
+        var symbol = document.getElementById('trade-symbol').value.trim();
+        var entryPrice = parseFloat(document.getElementById('trade-entry').value);
+        var exitPrice = parseFloat(document.getElementById('trade-exit').value);
+        var size = parseFloat(document.getElementById('trade-size').value);
+        var note = document.getElementById('trade-note').value.trim();
+        var pnl = calculatePnl(selectedDirection, entryPrice, exitPrice, size);
+
+        if (id) {
+            var trade = trades.find(function(t) { return t.id === id; });
+            if (trade) {
+                trade.date = date; trade.symbol = symbol; trade.direction = selectedDirection;
+                trade.entryPrice = entryPrice; trade.exitPrice = exitPrice; trade.size = size;
+                trade.pnl = pnl; trade.emotion = selectedEmotion; trade.note = note;
+            }
+            showToast('交易记录已更新', 'success');
+        } else {
+            trades.push({
+                id: generateId(), date: date, symbol: symbol, direction: selectedDirection,
+                entryPrice: entryPrice, exitPrice: exitPrice, size: size, pnl: pnl,
+                emotion: selectedEmotion, note: note, createdAt: Date.now()
+            });
+            showToast('交易记录已保存', 'success');
+        }
+        saveTrades();
+        closeTradeModal();
+        renderTrades();
+        renderDashboard();
+    });
+
+    // Review form submit
+    document.getElementById('review-form').addEventListener('submit', function(e) {
+        e.preventDefault();
+        if (selectedMood === 0) return showToast('请选择今日心情', 'error');
+        var id = document.getElementById('review-id').value;
+        var date = document.getElementById('review-date').value;
+        var content = document.getElementById('review-content').value.trim();
+        var lessons = document.getElementById('review-lessons').value.trim();
+        if (!content) return showToast('请填写复盘内容', 'error');
+
+        if (id) {
+            var review = reviews.find(function(r) { return r.id === id; });
+            if (review) {
+                review.date = date; review.content = content;
+                review.lessons = lessons; review.mood = selectedMood;
+            }
+            showToast('复盘已更新', 'success');
+        } else {
+            reviews.push({
+                id: generateId(), date: date, content: content,
+                lessons: lessons, mood: selectedMood, createdAt: Date.now()
+            });
+            showToast('复盘已保存', 'success');
+        }
+        saveReviews();
+        closeReviewModal();
+        renderReviews();
+    });
+
+    // Trade filters
+    ['filter-direction', 'filter-emotion', 'filter-result', 'filter-symbol'].forEach(function(id) {
+        document.getElementById(id).addEventListener('input', renderTrades);
+    });
+
+    // Review filters
+    document.getElementById('review-search').addEventListener('input', renderReviews);
+    document.getElementById('review-month').addEventListener('input', renderReviews);
+
+    // Window resize - redraw charts
+    var resizeTimer;
+    window.addEventListener('resize', function() {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function() {
+            if (!document.getElementById('view-dashboard').classList.contains('hidden')) {
+                drawPnLChart();
+                drawEmotionChart();
+            }
+        }, 250);
+    });
+
+    // Escape to close modals
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            closeTradeModal();
+            closeReviewModal();
+            closeReviewDetail();
+            document.getElementById('delete-modal').classList.add('hidden');
         }
     });
-});
 
-// ===== 初始化 =====
-document.addEventListener('DOMContentLoaded', initScrollAnimations);
+    // Auto login check
+    if (checkAuth()) { enterApp(); }
+});
