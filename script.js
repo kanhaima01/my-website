@@ -22,6 +22,7 @@ var deleteTargetType = null;
 var selectedDirection = 'long';
 var selectedEmotion = '';
 var selectedMood = 0;
+var pendingImages = []; // 复盘编辑时暂存的图片（base64 数组）
 
 // ===== UTILITY FUNCTIONS =====
 
@@ -68,6 +69,50 @@ function showToast(message, type) {
         setTimeout(function() { toast.remove(); }, 300);
     }, 2500);
 }
+
+function compressImage(file, maxWidth, quality) {
+    if (!maxWidth) maxWidth = 1200;
+    if (!quality) quality = 0.8;
+    return new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function(e) {
+            var img = new Image();
+            img.onload = function() {
+                var canvas = document.createElement('canvas');
+                var w = img.width, h = img.height;
+                if (w > maxWidth) {
+                    h = h * (maxWidth / w);
+                    w = maxWidth;
+                }
+                canvas.width = w;
+                canvas.height = h;
+                var ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = reject;
+            img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+}
+
+function renderImagePreviews() {
+    var listEl = document.getElementById('image-preview-list');
+    if (!listEl) return;
+    listEl.innerHTML = pendingImages.map(function(src, idx) {
+        return '<div class="image-preview-item">' +
+            '<img src="' + src + '" alt="preview">' +
+            '<button type="button" class="image-preview-remove" onclick="removePendingImage(' + idx + ')">&times;</button>' +
+        '</div>';
+    }).join('');
+}
+
+window.removePendingImage = function(idx) {
+    pendingImages.splice(idx, 1);
+    renderImagePreviews();
+};
 
 function calculatePnl(direction, entryPrice, exitPrice, size) {
     if (direction === 'long') {
@@ -551,6 +596,7 @@ function renderReviews() {
             '<div class="review-card-body" onclick="viewReview(\'' + r.id + '\')">' +
                 '<p class="review-preview">' + escapeHtml(preview) + '</p>' +
                 (r.lessons ? '<div class="review-lessons-tag">💡 经验教训</div>' : '') +
+                (r.images && r.images.length ? '<div class="review-image-tag">📷 ' + r.images.length + ' 张图片</div>' : '') +
             '</div>' +
         '</div>';
     }).join('');
@@ -634,12 +680,15 @@ function openReviewModal(review) {
         document.getElementById('review-content').value = review.content;
         document.getElementById('review-lessons').value = review.lessons || '';
         selectedMood = review.mood;
+        pendingImages = (review.images || []).slice();
     } else {
         title.textContent = '写复盘';
         document.getElementById('review-date').value = todayStr();
         selectedMood = 3;
+        pendingImages = [];
     }
     updateMoodStars();
+    renderImagePreviews();
     modal.classList.remove('hidden');
 }
 
@@ -653,10 +702,18 @@ function openReviewDetail(review) {
     for (var i = 1; i <= 5; i++) stars += (i <= review.mood ? '★' : '☆');
 
     document.getElementById('review-detail-date').textContent = review.date + ' 复盘';
+    var imagesHtml = '';
+    if (review.images && review.images.length) {
+        imagesHtml = '<div class="detail-section"><span class="detail-label">📷 图片附件</span><div class="detail-images">' +
+            review.images.map(function(src, idx) {
+                return '<div class="detail-image" onclick="openImageViewer(\'' + review.id + '\',' + idx + ')"><img src="' + src + '" alt="图片"></div>';
+            }).join('') + '</div></div>';
+    }
     document.getElementById('review-detail-body').innerHTML =
         '<div class="detail-mood"><span class="detail-label">今日心情</span><span class="review-stars">' + stars + '</span></div>' +
         '<div class="detail-section"><span class="detail-label">今日总结</span><div class="detail-content">' + escapeHtml(review.content).replace(/\n/g, '<br>') + '</div></div>' +
-        (review.lessons ? '<div class="detail-section"><span class="detail-label">💡 经验教训</span><div class="detail-content">' + escapeHtml(review.lessons).replace(/\n/g, '<br>') + '</div></div>' : '');
+        (review.lessons ? '<div class="detail-section"><span class="detail-label">💡 经验教训</span><div class="detail-content">' + escapeHtml(review.lessons).replace(/\n/g, '<br>') + '</div></div>' : '') +
+        imagesHtml;
 
     modal.dataset.reviewId = review.id;
     modal.classList.remove('hidden');
@@ -715,6 +772,13 @@ window.confirmDeleteReview = function(id) {
 window.viewReview = function(id) {
     var review = reviews.find(function(r) { return r.id === id; });
     if (review) openReviewDetail(review);
+};
+
+window.openImageViewer = function(reviewId, imgIdx) {
+    var review = reviews.find(function(r) { return r.id === reviewId; });
+    if (!review || !review.images) return;
+    document.getElementById('viewer-img').src = review.images[imgIdx];
+    document.getElementById('image-viewer').classList.remove('hidden');
 };
 
 // ===== ENTER APP =====
@@ -940,12 +1004,15 @@ document.addEventListener('DOMContentLoaded', function() {
             if (review) {
                 review.date = date; review.content = content;
                 review.lessons = lessons; review.mood = selectedMood;
+                review.images = pendingImages.slice();
             }
             showToast('复盘已更新', 'success');
         } else {
             reviews.push({
                 id: generateId(), date: date, content: content,
-                lessons: lessons, mood: selectedMood, createdAt: Date.now()
+                lessons: lessons, mood: selectedMood,
+                images: pendingImages.slice(),
+                createdAt: Date.now()
             });
             showToast('复盘已保存', 'success');
         }
@@ -962,6 +1029,41 @@ document.addEventListener('DOMContentLoaded', function() {
     // Review filters
     document.getElementById('review-search').addEventListener('input', renderReviews);
     document.getElementById('review-month').addEventListener('input', renderReviews);
+
+    // Image upload
+    var imgBtn = document.getElementById('image-upload-btn');
+    var imgInput = document.getElementById('review-images-input');
+    if (imgBtn && imgInput) {
+        imgBtn.addEventListener('click', function() { imgInput.click(); });
+        imgInput.addEventListener('change', async function(e) {
+            var files = Array.from(e.target.files);
+            for (var i = 0; i < files.length; i++) {
+                try {
+                    var dataUrl = await compressImage(files[i]);
+                    pendingImages.push(dataUrl);
+                } catch (err) {
+                    showToast('图片处理失败', 'error');
+                }
+            }
+            renderImagePreviews();
+            imgInput.value = '';
+            try {
+                var test = JSON.stringify(reviews) + JSON.stringify(pendingImages);
+                if (test.length > 4500000) showToast('图片较多，接近存储上限', 'error');
+            } catch(e) {}
+        });
+    }
+
+    // Image viewer close
+    var viewer = document.getElementById('image-viewer');
+    var viewerClose = document.getElementById('viewer-close');
+    if (viewer) {
+        viewer.addEventListener('click', function(e) {
+            if (e.target === viewer || e.target === viewerClose) {
+                viewer.classList.add('hidden');
+            }
+        });
+    }
 
     // Window resize - redraw charts
     var resizeTimer;
@@ -982,6 +1084,7 @@ document.addEventListener('DOMContentLoaded', function() {
             closeReviewModal();
             closeReviewDetail();
             document.getElementById('delete-modal').classList.add('hidden');
+            document.getElementById('image-viewer').classList.add('hidden');
         }
     });
 
