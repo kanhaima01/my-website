@@ -209,10 +209,16 @@
             <div id="view-trades" class="view hidden">
                 <div class="view-header">
                     <h2>交易记录</h2>
-                    <button id="add-trade-btn" class="btn-primary">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        新增交易
-                    </button>
+                    <div class="view-header-actions">
+                        <button id="import-trades-btn" class="btn-ghost">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                            导入
+                        </button>
+                        <button id="add-trade-btn" class="btn-primary">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                            新增交易
+                        </button>
+                    </div>
                 </div>
 
                 <div class="trades-filters">
@@ -508,6 +514,30 @@
             <div class="modal-footer">
                 <button class="btn-ghost delete-cancel">取消</button>
                 <button class="btn-danger" id="confirm-delete-btn">删除</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== IMPORT MODAL ========== -->
+    <div id="import-modal" class="modal hidden">
+        <div class="modal-overlay"></div>
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h2>导入交易记录</h2>
+                <button class="modal-close import-cancel">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted" style="margin-bottom:12px">从交易平台复制订单表格，粘贴到下方即可批量导入。支持字段：品种、订单类型（买单/卖单）、交易量、开盘价、收盘价、开仓时间、盈亏。</p>
+                <textarea id="import-textarea" rows="8" placeholder="粘贴订单数据，例如：&#10;US500&#9;卖单&#9;1&#9;6,845.98&#9;6,856.32&#9;-&#9;6,856.32&#9;1304088556&#9;4月13日 12:37:14&#9;4月13日 12:50:54&#9;0&#9;止损&#9;-10.34"></textarea>
+                <div style="margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="import-parse-btn" class="btn-ghost">解析预览</button>
+                    <span id="import-status" class="text-muted"></span>
+                </div>
+                <div id="import-preview" style="margin-top:16px"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-ghost import-cancel">取消</button>
+                <button type="button" id="import-confirm-btn" class="btn-primary" disabled>确认导入</button>
             </div>
         </div>
     </div>

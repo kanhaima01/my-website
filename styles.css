@@ -404,6 +404,39 @@ select {
     white-space: pre-wrap; word-break: break-word;
 }
 
+/* ===== VIEW HEADER ACTIONS ===== */
+.view-header-actions { display: flex; gap: 8px; }
+
+/* ===== IMPORT MODAL ===== */
+.modal-lg { max-width: 720px; }
+
+#import-textarea {
+    width: 100%; min-height: 180px; font-family: 'Courier New', monospace;
+    font-size: 0.85rem; white-space: pre;
+}
+
+#import-preview {
+    max-height: 320px; overflow: auto;
+    border: 1px solid var(--border); border-radius: var(--radius);
+}
+#import-preview:empty { display: none; }
+#import-preview table {
+    width: 100%; border-collapse: collapse; font-size: 0.85rem;
+}
+#import-preview th {
+    position: sticky; top: 0; background: var(--bg-secondary);
+    padding: 8px 10px; text-align: left; font-size: 0.75rem;
+    color: var(--text-muted); border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+#import-preview td {
+    padding: 6px 10px; border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+#import-preview tr.invalid td {
+    background: var(--loss-bg); color: var(--loss);
+}
+
 /* ===== IMAGE UPLOAD ===== */
 .image-upload-area { display: flex; flex-direction: column; gap: 10px; }
 .image-upload-btn {

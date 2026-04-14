@@ -70,6 +70,151 @@ function showToast(message, type) {
     }, 2500);
 }
 
+// ===== IMPORT PARSER =====
+
+function parseNumber(str) {
+    if (!str || str === '-' || str === '—') return NaN;
+    // 去掉逗号、空格、USD等单位，保留数字、小数点、负号
+    var cleaned = String(str).replace(/,/g, '').replace(/\s+/g, '').replace(/USD/gi, '');
+    var n = parseFloat(cleaned);
+    return isNaN(n) ? NaN : n;
+}
+
+function parseChineseDate(str) {
+    if (!str) return null;
+    // 支持 "4月13日 12:37:14"、"4月13日"、"2024-04-13"、"2024/4/13" 等
+    var iso = str.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (iso) {
+        return iso[1] + '-' + String(iso[2]).padStart(2, '0') + '-' + String(iso[3]).padStart(2, '0');
+    }
+    var cn = str.match(/(\d{1,2})月(\d{1,2})日/);
+    if (cn) {
+        var year = new Date().getFullYear();
+        return year + '-' + String(cn[1]).padStart(2, '0') + '-' + String(cn[2]).padStart(2, '0');
+    }
+    return null;
+}
+
+function parseImportText(text) {
+    var results = [];
+    var lines = text.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(function(l) { return l.length > 0; });
+
+    lines.forEach(function(line) {
+        // 按 Tab 切分（从表格复制），如果没有 Tab 就按多个空格
+        var parts = line.indexOf('\t') >= 0
+            ? line.split('\t').map(function(p) { return p.trim(); })
+            : line.split(/\s{2,}/).map(function(p) { return p.trim(); });
+
+        // 需要至少 5 列
+        if (parts.length < 5) {
+            results.push({ valid: false, reason: '列数不足', raw: line });
+            return;
+        }
+
+        // 识别各字段（兼容不同列数的平台导出）
+        // 基础：品种, 类型, 手数, 开仓价, 平仓价, (止盈), (止损), (仓位), 开仓时间, 平仓时间, ..., 盈亏
+        var symbol = parts[0];
+        var typeStr = parts[1];
+        var direction = /卖|sell|short/i.test(typeStr) ? 'short' : 'long';
+
+        var size = parseNumber(parts[2]);
+        var entryPrice = parseNumber(parts[3]);
+        var exitPrice = parseNumber(parts[4]);
+
+        // 最后一列通常是盈亏
+        var lastVal = parseNumber(parts[parts.length - 1]);
+        // 找到包含日期格式的列作为开仓时间
+        var date = null;
+        for (var i = 0; i < parts.length; i++) {
+            var d = parseChineseDate(parts[i]);
+            if (d) { date = d; break; }
+        }
+        if (!date) date = todayStr();
+
+        var pnl;
+        if (!isNaN(lastVal) && parts.length >= 8) {
+            pnl = lastVal;
+        } else {
+            pnl = calculatePnl(direction, entryPrice, exitPrice, size);
+        }
+
+        if (!symbol || isNaN(entryPrice) || isNaN(exitPrice) || isNaN(size)) {
+            results.push({ valid: false, reason: '字段无法识别', raw: line });
+            return;
+        }
+
+        results.push({
+            valid: true,
+            data: {
+                symbol: symbol,
+                direction: direction,
+                size: size,
+                entryPrice: entryPrice,
+                exitPrice: exitPrice,
+                pnl: pnl,
+                date: date,
+                emotion: 'calm',
+                note: ''
+            }
+        });
+    });
+
+    return results;
+}
+
+function renderImportPreview(results) {
+    var el = document.getElementById('import-preview');
+    var statusEl = document.getElementById('import-status');
+    var confirmBtn = document.getElementById('import-confirm-btn');
+
+    if (results.length === 0) {
+        el.innerHTML = '';
+        statusEl.textContent = '';
+        confirmBtn.disabled = true;
+        return;
+    }
+
+    var validCount = results.filter(function(r) { return r.valid; }).length;
+    var invalidCount = results.length - validCount;
+
+    statusEl.textContent = '共 ' + results.length + ' 条，有效 ' + validCount + ' 条' +
+        (invalidCount > 0 ? '，无效 ' + invalidCount + ' 条' : '');
+    confirmBtn.disabled = validCount === 0;
+
+    var rowsHtml = results.map(function(r, idx) {
+        if (!r.valid) {
+            return '<tr class="invalid"><td colspan="7">⚠ ' + (r.reason || '无法解析') + '：' + escapeHtml(r.raw.substring(0, 60)) + '</td></tr>';
+        }
+        var d = r.data;
+        return '<tr>' +
+            '<td>' + d.date + '</td>' +
+            '<td>' + escapeHtml(d.symbol) + '</td>' +
+            '<td>' + (d.direction === 'long' ? '做多' : '做空') + '</td>' +
+            '<td>' + d.entryPrice + '</td>' +
+            '<td>' + d.exitPrice + '</td>' +
+            '<td>' + d.size + '</td>' +
+            '<td class="' + (d.pnl >= 0 ? 'pnl-positive' : 'pnl-negative') + '">' + formatNumber(d.pnl) + '</td>' +
+        '</tr>';
+    }).join('');
+
+    el.innerHTML = '<table><thead><tr><th>日期</th><th>品种</th><th>方向</th><th>开仓价</th><th>平仓价</th><th>规模</th><th>盈亏</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>';
+}
+
+var parsedImportResults = [];
+
+function openImportModal() {
+    document.getElementById('import-textarea').value = '';
+    document.getElementById('import-preview').innerHTML = '';
+    document.getElementById('import-status').textContent = '';
+    document.getElementById('import-confirm-btn').disabled = true;
+    parsedImportResults = [];
+    document.getElementById('import-modal').classList.remove('hidden');
+}
+
+function closeImportModal() {
+    document.getElementById('import-modal').classList.add('hidden');
+}
+
 function compressImage(file, maxWidth, quality) {
     if (!maxWidth) maxWidth = 1200;
     if (!quality) quality = 0.8;
@@ -1029,6 +1174,45 @@ document.addEventListener('DOMContentLoaded', function() {
     // Review filters
     document.getElementById('review-search').addEventListener('input', renderReviews);
     document.getElementById('review-month').addEventListener('input', renderReviews);
+
+    // Import trades
+    document.getElementById('import-trades-btn').addEventListener('click', openImportModal);
+    document.querySelectorAll('.import-cancel').forEach(function(btn) {
+        btn.addEventListener('click', closeImportModal);
+    });
+    document.querySelector('#import-modal .modal-overlay').addEventListener('click', closeImportModal);
+
+    document.getElementById('import-parse-btn').addEventListener('click', function() {
+        var text = document.getElementById('import-textarea').value;
+        if (!text.trim()) return showToast('请先粘贴数据', 'error');
+        parsedImportResults = parseImportText(text);
+        renderImportPreview(parsedImportResults);
+    });
+
+    document.getElementById('import-confirm-btn').addEventListener('click', function() {
+        var validOnes = parsedImportResults.filter(function(r) { return r.valid; });
+        if (validOnes.length === 0) return showToast('没有可导入的数据', 'error');
+        validOnes.forEach(function(r) {
+            trades.push({
+                id: generateId(),
+                date: r.data.date,
+                symbol: r.data.symbol,
+                direction: r.data.direction,
+                entryPrice: r.data.entryPrice,
+                exitPrice: r.data.exitPrice,
+                size: r.data.size,
+                pnl: r.data.pnl,
+                emotion: r.data.emotion,
+                note: r.data.note,
+                createdAt: Date.now() + Math.floor(Math.random() * 1000)
+            });
+        });
+        saveTrades();
+        closeImportModal();
+        renderTrades();
+        renderDashboard();
+        showToast('成功导入 ' + validOnes.length + ' 条交易', 'success');
+    });
 
     // Image upload
     var imgBtn = document.getElementById('image-upload-btn');
