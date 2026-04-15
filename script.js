@@ -72,16 +72,26 @@ function showToast(message, type) {
 
 // ===== IMPORT PARSER =====
 
+function stripInvisibles(s) {
+    // 去除常见不可见控制字符：零宽空格、BOM、双向控制符(LRM/RLM/LRE/RLE/PDF/LRO/RLO/LRI/RLI/FSI/PDI)
+    return String(s).replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
+}
+
 function parseNumber(str) {
-    if (!str || str === '-' || str === '—') return NaN;
-    // 去掉逗号、空格、USD等单位，保留数字、小数点、负号
-    var cleaned = String(str).replace(/,/g, '').replace(/\s+/g, '').replace(/USD/gi, '');
+    if (str === null || str === undefined) return NaN;
+    var s = stripInvisibles(str).trim();
+    if (!s || s === '-' || s === '—') return NaN;
+    // 去掉逗号、空格、USD等单位
+    var cleaned = s.replace(/,/g, '').replace(/\s+/g, '').replace(/USD/gi, '');
+    // 严格匹配数字（避免 parseFloat 宽松解析 "4月15日" 为 4）
+    if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return NaN;
     var n = parseFloat(cleaned);
     return isNaN(n) ? NaN : n;
 }
 
 function parseChineseDate(str) {
     if (!str) return null;
+    str = stripInvisibles(str);
     // 支持 "4月13日 12:37:14"、"4月13日"、"2024-04-13"、"2024/4/13" 等
     var iso = str.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
     if (iso) {
@@ -96,7 +106,8 @@ function parseChineseDate(str) {
 }
 
 function isTypeField(s) {
-    return /^(卖单|买单|sell|buy|short|long)$/i.test(s);
+    if (!s) return false;
+    return /^(卖单|买单|sell|buy|short|long)$/i.test(stripInvisibles(s).trim());
 }
 
 function parseRecordFromFields(fields, defaultSymbol) {
@@ -115,30 +126,37 @@ function parseRecordFromFields(fields, defaultSymbol) {
     if (typeIdx > 0) {
         for (var i = typeIdx - 1; i >= 0; i--) {
             var v = fields[i];
-            if (v && !parseChineseDate(v) && isNaN(parseNumber(v))) {
-                symbol = v; break;
+            if (v && !parseChineseDate(v) && isNaN(parseNumber(v)) && !/^(止损|止盈|手动|平仓|多单|空单|-)$/i.test(stripInvisibles(v))) {
+                symbol = stripInvisibles(v).trim(); break;
             }
         }
     }
 
-    // typeIdx 后面的字段：手数、开仓价、平仓价...
     var after = fields.slice(typeIdx + 1);
 
-    // 提取数字（忽略 "-" 和订单号等）
-    var numbers = [];
-    var afterRawIndex = []; // 记录数字在 after 中的索引
+    // 以第一个日期字段为分界：日期前是 [手数, 开仓价, 平仓价, 止盈, 止损, 订单号...]，日期后是 [隔夜利息, 原因, 盈亏]
+    var firstDateInAfter = -1;
     for (var i = 0; i < after.length; i++) {
-        var n = parseNumber(after[i]);
-        if (!isNaN(n)) { numbers.push(n); afterRawIndex.push(i); }
+        if (parseChineseDate(after[i])) { firstDateInAfter = i; break; }
+    }
+    var beforeDatePart = firstDateInAfter >= 0 ? after.slice(0, firstDateInAfter) : after;
+    var afterDatePart = firstDateInAfter >= 0 ? after.slice(firstDateInAfter) : [];
+
+    function pickNumbers(arr) {
+        var out = [];
+        for (var i = 0; i < arr.length; i++) {
+            var n = parseNumber(arr[i]);
+            if (!isNaN(n)) out.push(n);
+        }
+        return out;
     }
 
-    if (numbers.length < 3) return { valid: false, reason: '数字字段不足(需要手数/开仓价/平仓价)', raw: fields.join(' | ') };
+    var priceNums = pickNumbers(beforeDatePart);
+    var postNums = pickNumbers(afterDatePart);
 
-    var size = numbers[0];
-    var entryPrice = numbers[1];
-    var exitPrice = numbers[2];
+    if (priceNums.length < 3) return { valid: false, reason: '数字字段不足(需要手数/开仓价/平仓价)', raw: fields.join(' | ') };
 
-    // 找日期
+    // 日期
     var date = null;
     for (var i = 0; i < fields.length; i++) {
         var d = parseChineseDate(fields[i]);
@@ -146,12 +164,40 @@ function parseRecordFromFields(fields, defaultSymbol) {
     }
     if (!date) date = todayStr();
 
-    // 盈亏：最后一个数字（如果字段数多，通常最后一个数字是盈亏）
-    var pnl;
-    if (numbers.length >= 4) {
-        pnl = numbers[numbers.length - 1];
-    } else {
-        pnl = calculatePnl(direction, entryPrice, exitPrice, size);
+    var size = priceNums[0];
+    var entryPrice = priceNums[1];
+    var exitPrice = priceNums[2];
+
+    // 盈亏：优先使用日期后最后一个数字（通常是真实盈亏）
+    var reportedPnl = postNums.length > 0 ? postNums[postNums.length - 1] : NaN;
+    var pnl = !isNaN(reportedPnl) ? reportedPnl : calculatePnl(direction, entryPrice, exitPrice, size);
+
+    // 自校正：若默认的 entry/exit 算出的 pnl 与报告值不符，尝试 priceNums 中其它成对组合
+    if (!isNaN(reportedPnl) && priceNums.length >= 3) {
+        var tol = Math.max(0.5, Math.abs(reportedPnl) * 0.05);
+        var current = calculatePnl(direction, entryPrice, exitPrice, size);
+        if (Math.abs(current - reportedPnl) > tol) {
+            // 价格候选：排除 size(priceNums[0]) 和可能的订单号（大整数）
+            var candidates = [];
+            for (var i = 1; i < priceNums.length; i++) {
+                var v = priceNums[i];
+                if (Number.isInteger(v) && Math.abs(v) >= 1e6) continue;
+                candidates.push(v);
+            }
+            var bestA = entryPrice, bestB = exitPrice, bestDiff = Math.abs(current - reportedPnl);
+            for (var a = 0; a < candidates.length; a++) {
+                for (var b = 0; b < candidates.length; b++) {
+                    if (a === b) continue;
+                    var test = calculatePnl(direction, candidates[a], candidates[b], size);
+                    var diff = Math.abs(test - reportedPnl);
+                    if (diff < bestDiff) {
+                        bestDiff = diff; bestA = candidates[a]; bestB = candidates[b];
+                    }
+                }
+            }
+            entryPrice = bestA;
+            exitPrice = bestB;
+        }
     }
 
     if (!symbol || isNaN(entryPrice) || isNaN(exitPrice) || isNaN(size)) {
@@ -748,6 +794,11 @@ function renderTrades() {
     emptyEl.classList.add('hidden');
     tbody.innerHTML = filtered.map(function(t) {
         var emotion = EMOTIONS[t.emotion] || { emoji: '❓', label: '未知' };
+        var emotionOptions = '';
+        for (var ek in EMOTIONS) {
+            emotionOptions += '<option value="' + ek + '"' + (ek === t.emotion ? ' selected' : '') + '>' +
+                EMOTIONS[ek].emoji + ' ' + EMOTIONS[ek].label + '</option>';
+        }
         return '<tr>' +
             '<td>' + t.date + '</td>' +
             '<td><strong>' + escapeHtml(t.symbol) + '</strong></td>' +
@@ -756,7 +807,7 @@ function renderTrades() {
             '<td>' + t.exitPrice + '</td>' +
             '<td>' + t.size + '</td>' +
             '<td class="' + (t.pnl >= 0 ? 'pnl-positive' : 'pnl-negative') + '">' + formatNumber(t.pnl) + '</td>' +
-            '<td>' + emotion.emoji + ' ' + emotion.label + '</td>' +
+            '<td><select class="emotion-inline-select" data-id="' + t.id + '" onchange="updateTradeEmotion(\'' + t.id + '\', this.value)">' + emotionOptions + '</select></td>' +
             '<td class="td-note" title="' + escapeHtml(t.note || '') + '">' + escapeHtml(t.note || '--') + '</td>' +
             '<td><div class="td-actions">' +
                 '<button class="btn-icon edit" onclick="editTrade(\'' + t.id + '\')" title="编辑">' +
@@ -969,6 +1020,15 @@ function updateMoodStars() {
 window.editTrade = function(id) {
     var trade = trades.find(function(t) { return t.id === id; });
     if (trade) openTradeModal(trade);
+};
+
+window.updateTradeEmotion = function(id, newEmotion) {
+    var trade = trades.find(function(t) { return t.id === id; });
+    if (!trade || !EMOTIONS[newEmotion]) return;
+    trade.emotion = newEmotion;
+    saveTrades();
+    renderDashboard();
+    showToast('情绪已更新', 'success');
 };
 
 window.confirmDeleteTrade = function(id) {

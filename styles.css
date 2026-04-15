@@ -271,6 +271,19 @@ select {
 .td-note { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .td-actions { display: flex; gap: 4px; }
 
+.emotion-inline-select {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 13px;
+    cursor: pointer;
+    min-width: 88px;
+}
+.emotion-inline-select:hover { border-color: var(--accent); }
+.emotion-inline-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2); }
+
 /* ===== TRADES FILTERS ===== */
 .trades-filters { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .filter-group select, .filter-group input { min-width: 140px; }
