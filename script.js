@@ -17,6 +17,7 @@ var EMOTIONS = {
 var currentUser = null;
 var trades = [];
 var reviews = [];
+var ideas = [];
 var deleteTargetId = null;
 var deleteTargetType = null;
 var selectedDirection = 'long';
@@ -457,6 +458,14 @@ function saveReviews() {
     localStorage.setItem('tradelog_reviews_' + currentUser, JSON.stringify(reviews));
 }
 
+function loadIdeas() {
+    ideas = JSON.parse(localStorage.getItem('tradelog_ideas_' + currentUser) || '[]');
+}
+
+function saveIdeas() {
+    localStorage.setItem('tradelog_ideas_' + currentUser, JSON.stringify(ideas));
+}
+
 // ===== STATISTICS =====
 
 function calculateStats() {
@@ -872,6 +881,134 @@ function renderReviews() {
     }).join('');
 }
 
+// ===== IDEAS / NOTES =====
+
+function renderIdeas() {
+    var listEl = document.getElementById('ideas-list');
+    var emptyEl = document.getElementById('ideas-empty');
+    var search = (document.getElementById('idea-search').value || '').trim().toLowerCase();
+
+    var filtered = ideas.slice();
+    if (search) {
+        filtered = filtered.filter(function(it) {
+            return it.content.toLowerCase().indexOf(search) >= 0;
+        });
+    }
+    // 排序：置顶优先，未完成优先，再按 createdAt 倒序
+    filtered.sort(function(a, b) {
+        if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+        if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+        return b.createdAt - a.createdAt;
+    });
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+    emptyEl.classList.add('hidden');
+
+    var today = todayStr();
+    listEl.innerHTML = filtered.map(function(it) {
+        var timeStr = new Date(it.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        var remindHtml = '';
+        if (it.remindDate) {
+            var overdue = it.remindDate < today && !it.done;
+            remindHtml = '<span class="idea-remind-badge' + (overdue ? ' overdue' : '') + '">⏰ ' + it.remindDate + (overdue ? ' · 已过期' : '') + '</span>';
+        }
+        return '<div class="idea-card' + (it.pinned ? ' pinned' : '') + (it.done ? ' done' : '') + '">' +
+            '<div class="idea-card-content">' + escapeHtml(it.content) + '</div>' +
+            '<div class="idea-card-meta">' +
+                '<span>' + timeStr + '</span>' +
+                remindHtml +
+                '<div class="idea-card-actions">' +
+                    '<button class="btn-icon" onclick="toggleIdeaDone(\'' + it.id + '\')" title="' + (it.done ? '标记未完成' : '标记完成') + '">' +
+                        (it.done
+                            ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0z"/></svg>'
+                            : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>') +
+                    '</button>' +
+                    '<button class="btn-icon" onclick="toggleIdeaPin(\'' + it.id + '\')" title="' + (it.pinned ? '取消置顶' : '置顶') + '">' +
+                        '<svg width="16" height="16" viewBox="0 0 24 24" fill="' + (it.pinned ? '#fbbf24' : 'none') + '" stroke="currentColor" stroke-width="2"><path d="M12 2l2.39 4.84L20 8l-4 3.9.94 5.48L12 14.77 7.06 17.38 8 11.9 4 8l5.61-1.16L12 2z"/></svg>' +
+                    '</button>' +
+                    '<button class="btn-icon delete" onclick="deleteIdea(\'' + it.id + '\')" title="删除">' +
+                        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+                    '</button>' +
+                '</div>' +
+            '</div>' +
+        '</div>';
+    }).join('');
+}
+
+function checkIdeaReminders() {
+    var el = document.getElementById('idea-reminders');
+    if (!el) return;
+    var today = todayStr();
+    var due = ideas.filter(function(it) {
+        return !it.done && it.remindDate && it.remindDate <= today;
+    });
+    if (due.length === 0) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+    }
+    el.classList.remove('hidden');
+    el.innerHTML = '<h4>⏰ 今天需要关注 ' + due.length + ' 条提醒</h4><ul>' +
+        due.map(function(it) {
+            var preview = it.content.length > 50 ? it.content.substring(0, 50) + '...' : it.content;
+            return '<li>' + escapeHtml(preview) + '（' + it.remindDate + '）</li>';
+        }).join('') + '</ul>';
+}
+
+function addIdea() {
+    var input = document.getElementById('idea-input');
+    var content = input.value.trim();
+    if (!content) return showToast('写点什么再保存吧', 'error');
+    var remindDate = document.getElementById('idea-remind-date').value || '';
+    var pinned = document.getElementById('idea-pin-check').checked;
+    ideas.push({
+        id: generateId(),
+        content: content,
+        remindDate: remindDate,
+        pinned: pinned,
+        done: false,
+        createdAt: Date.now()
+    });
+    saveIdeas();
+    input.value = '';
+    document.getElementById('idea-remind-date').value = '';
+    document.getElementById('idea-pin-check').checked = false;
+    renderIdeas();
+    checkIdeaReminders();
+    showToast('已记下', 'success');
+}
+
+window.toggleIdeaPin = function(id) {
+    var it = ideas.find(function(x) { return x.id === id; });
+    if (!it) return;
+    it.pinned = !it.pinned;
+    saveIdeas();
+    renderIdeas();
+};
+
+window.toggleIdeaDone = function(id) {
+    var it = ideas.find(function(x) { return x.id === id; });
+    if (!it) return;
+    it.done = !it.done;
+    saveIdeas();
+    renderIdeas();
+    checkIdeaReminders();
+};
+
+window.deleteIdea = function(id) {
+    var it = ideas.find(function(x) { return x.id === id; });
+    if (!it) return;
+    if (!confirm('删除这条想法？')) return;
+    ideas = ideas.filter(function(x) { return x.id !== id; });
+    saveIdeas();
+    renderIdeas();
+    checkIdeaReminders();
+};
+
 // ===== VIEW & MODAL MANAGEMENT =====
 
 function switchView(viewName) {
@@ -897,6 +1034,7 @@ function switchView(viewName) {
     if (viewName === 'dashboard') renderDashboard();
     else if (viewName === 'trades') renderTrades();
     else if (viewName === 'reviews') renderReviews();
+    else if (viewName === 'ideas') renderIdeas();
 }
 
 function openTradeModal(trade) {
@@ -1070,6 +1208,8 @@ function enterApp() {
     if (mobileDisplay) mobileDisplay.textContent = currentUser;
     loadTrades();
     loadReviews();
+    loadIdeas();
+    checkIdeaReminders();
     switchView('dashboard');
 }
 
@@ -1308,6 +1448,13 @@ document.addEventListener('DOMContentLoaded', function() {
     // Review filters
     document.getElementById('review-search').addEventListener('input', renderReviews);
     document.getElementById('review-month').addEventListener('input', renderReviews);
+
+    // Ideas
+    document.getElementById('idea-add-btn').addEventListener('click', addIdea);
+    document.getElementById('idea-input').addEventListener('keydown', function(e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); addIdea(); }
+    });
+    document.getElementById('idea-search').addEventListener('input', renderIdeas);
 
     // Import trades
     document.getElementById('import-trades-btn').addEventListener('click', openImportModal);

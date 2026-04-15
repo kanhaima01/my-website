@@ -92,6 +92,12 @@
                     </svg>
                     每日复盘
                 </button>
+                <button class="nav-btn" data-view="ideas">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.8.7 1 1.1 1 1.8V18h6v-1.5c0-.7.2-1.1 1-1.8A7 7 0 0 0 12 2z"/>
+                    </svg>
+                    想法
+                </button>
             </nav>
             <div class="header-right">
                 <span id="user-display"></span>
@@ -107,6 +113,7 @@
             <button class="nav-btn active" data-view="dashboard">仪表盘</button>
             <button class="nav-btn" data-view="trades">交易记录</button>
             <button class="nav-btn" data-view="reviews">每日复盘</button>
+            <button class="nav-btn" data-view="ideas">想法</button>
             <div class="mobile-nav-user">
                 <span id="mobile-user-display"></span>
                 <button id="mobile-logout-btn" class="btn-ghost">退出登录</button>
@@ -308,6 +315,46 @@
                     </svg>
                     <p>暂无复盘记录</p>
                     <p class="text-muted">点击"写复盘"开始记录你的交易心得</p>
+                </div>
+            </div>
+
+            <!-- ===== Ideas View ===== -->
+            <div id="view-ideas" class="view hidden">
+                <div class="view-header">
+                    <h2>💡 想法 / 提醒</h2>
+                </div>
+
+                <div class="idea-composer section-card">
+                    <textarea id="idea-input" rows="3" placeholder="写下现在的想法、交易计划、要提醒自己的事..."></textarea>
+                    <div class="idea-composer-actions">
+                        <label class="idea-remind-label">
+                            <span>提醒日期（可选）</span>
+                            <input type="date" id="idea-remind-date">
+                        </label>
+                        <label class="idea-pin-label">
+                            <input type="checkbox" id="idea-pin-check">
+                            <span>📌 置顶</span>
+                        </label>
+                        <button id="idea-add-btn" class="btn-primary">记下来</button>
+                    </div>
+                </div>
+
+                <div id="idea-reminders" class="idea-reminders hidden"></div>
+
+                <div class="idea-filters">
+                    <div class="filter-group">
+                        <input type="text" id="idea-search" placeholder="搜索想法...">
+                    </div>
+                </div>
+
+                <div id="ideas-list" class="ideas-list"></div>
+
+                <div id="ideas-empty" class="empty-state hidden">
+                    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1">
+                        <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.8.7 1 1.1 1 1.8V18h6v-1.5c0-.7.2-1.1 1-1.8A7 7 0 0 0 12 2z"/>
+                    </svg>
+                    <p>还没有写下任何想法</p>
+                    <p class="text-muted">随手写下你的交易计划、策略、要提醒自己的事</p>
                 </div>
             </div>
         </main>
