@@ -95,69 +95,143 @@ function parseChineseDate(str) {
     return null;
 }
 
-function parseImportText(text) {
-    var results = [];
-    var lines = text.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(function(l) { return l.length > 0; });
+function isTypeField(s) {
+    return /^(卖单|买单|sell|buy|short|long)$/i.test(s);
+}
 
-    lines.forEach(function(line) {
-        // 按 Tab 切分（从表格复制），如果没有 Tab 就按多个空格
-        var parts = line.indexOf('\t') >= 0
-            ? line.split('\t').map(function(p) { return p.trim(); })
-            : line.split(/\s{2,}/).map(function(p) { return p.trim(); });
+function parseRecordFromFields(fields, defaultSymbol) {
+    // fields: array of strings representing one trade record
+    // 找订单类型所在位置
+    var typeIdx = -1;
+    for (var i = 0; i < fields.length; i++) {
+        if (isTypeField(fields[i])) { typeIdx = i; break; }
+    }
+    if (typeIdx < 0) return { valid: false, reason: '找不到订单类型(买单/卖单)', raw: fields.join(' | ') };
 
-        // 需要至少 5 列
-        if (parts.length < 5) {
-            results.push({ valid: false, reason: '列数不足', raw: line });
-            return;
-        }
+    var direction = /卖|sell|short/i.test(fields[typeIdx]) ? 'short' : 'long';
 
-        // 识别各字段（兼容不同列数的平台导出）
-        // 基础：品种, 类型, 手数, 开仓价, 平仓价, (止盈), (止损), (仓位), 开仓时间, 平仓时间, ..., 盈亏
-        var symbol = parts[0];
-        var typeStr = parts[1];
-        var direction = /卖|sell|short/i.test(typeStr) ? 'short' : 'long';
-
-        var size = parseNumber(parts[2]);
-        var entryPrice = parseNumber(parts[3]);
-        var exitPrice = parseNumber(parts[4]);
-
-        // 最后一列通常是盈亏
-        var lastVal = parseNumber(parts[parts.length - 1]);
-        // 找到包含日期格式的列作为开仓时间
-        var date = null;
-        for (var i = 0; i < parts.length; i++) {
-            var d = parseChineseDate(parts[i]);
-            if (d) { date = d; break; }
-        }
-        if (!date) date = todayStr();
-
-        var pnl;
-        if (!isNaN(lastVal) && parts.length >= 8) {
-            pnl = lastVal;
-        } else {
-            pnl = calculatePnl(direction, entryPrice, exitPrice, size);
-        }
-
-        if (!symbol || isNaN(entryPrice) || isNaN(exitPrice) || isNaN(size)) {
-            results.push({ valid: false, reason: '字段无法识别', raw: line });
-            return;
-        }
-
-        results.push({
-            valid: true,
-            data: {
-                symbol: symbol,
-                direction: direction,
-                size: size,
-                entryPrice: entryPrice,
-                exitPrice: exitPrice,
-                pnl: pnl,
-                date: date,
-                emotion: 'calm',
-                note: ''
+    // 品种：typeIdx 之前的非数字非日期字段
+    var symbol = defaultSymbol || '';
+    if (typeIdx > 0) {
+        for (var i = typeIdx - 1; i >= 0; i--) {
+            var v = fields[i];
+            if (v && !parseChineseDate(v) && isNaN(parseNumber(v))) {
+                symbol = v; break;
             }
+        }
+    }
+
+    // typeIdx 后面的字段：手数、开仓价、平仓价...
+    var after = fields.slice(typeIdx + 1);
+
+    // 提取数字（忽略 "-" 和订单号等）
+    var numbers = [];
+    var afterRawIndex = []; // 记录数字在 after 中的索引
+    for (var i = 0; i < after.length; i++) {
+        var n = parseNumber(after[i]);
+        if (!isNaN(n)) { numbers.push(n); afterRawIndex.push(i); }
+    }
+
+    if (numbers.length < 3) return { valid: false, reason: '数字字段不足(需要手数/开仓价/平仓价)', raw: fields.join(' | ') };
+
+    var size = numbers[0];
+    var entryPrice = numbers[1];
+    var exitPrice = numbers[2];
+
+    // 找日期
+    var date = null;
+    for (var i = 0; i < fields.length; i++) {
+        var d = parseChineseDate(fields[i]);
+        if (d) { date = d; break; }
+    }
+    if (!date) date = todayStr();
+
+    // 盈亏：最后一个数字（如果字段数多，通常最后一个数字是盈亏）
+    var pnl;
+    if (numbers.length >= 4) {
+        pnl = numbers[numbers.length - 1];
+    } else {
+        pnl = calculatePnl(direction, entryPrice, exitPrice, size);
+    }
+
+    if (!symbol || isNaN(entryPrice) || isNaN(exitPrice) || isNaN(size)) {
+        return { valid: false, reason: '关键字段缺失', raw: fields.join(' | ') };
+    }
+
+    return {
+        valid: true,
+        data: {
+            symbol: symbol,
+            direction: direction,
+            size: size,
+            entryPrice: entryPrice,
+            exitPrice: exitPrice,
+            pnl: pnl,
+            date: date,
+            emotion: 'calm',
+            note: ''
+        }
+    };
+}
+
+function parseImportText(text, defaultSymbol) {
+    var results = [];
+    if (!text) return results;
+
+    // 统一处理：把文本按换行和Tab切成 token，保留单空格（以便"4月15日 09:56:12"不被拆开）
+    var tokens = [];
+    text.split(/\r?\n/).forEach(function(line) {
+        line.split('\t').forEach(function(part) {
+            var t = part.trim();
+            if (t.length > 0) tokens.push(t);
         });
     });
+
+    if (tokens.length === 0) return results;
+
+    // 找出所有"买单/卖单"位置，作为每条记录的锚点
+    var markers = [];
+    for (var i = 0; i < tokens.length; i++) {
+        if (isTypeField(tokens[i])) markers.push(i);
+    }
+
+    if (markers.length === 0) {
+        results.push({ valid: false, reason: '无法识别记录(找不到买单/卖单)', raw: tokens.slice(0, 15).join(' | ') });
+        return results;
+    }
+
+    function isSymbolLike(tok) {
+        if (!tok) return false;
+        if (isTypeField(tok)) return false;
+        if (parseChineseDate(tok)) return false;
+        if (!isNaN(parseNumber(tok))) return false;
+        // 排除常见非品种文本
+        if (/^(止损|止盈|手动|平仓|多单|空单|-)$/i.test(tok)) return false;
+        return true;
+    }
+
+    // 按 marker 分段。策略：
+    // 记录 m 的范围 = [start_m, start_{m+1})
+    // start_m = markers[m] 前面若紧挨着一个"品种样"token，则从它开始；否则从 markers[m] 开始
+    // 同时确保 start_m > 上一条记录的结束边界
+    var starts = [];
+    for (var m = 0; m < markers.length; m++) {
+        var markerIdx = markers[m];
+        var prevBoundary = (m === 0) ? -1 : markers[m - 1];
+        var s = markerIdx;
+        if (markerIdx - 1 > prevBoundary && isSymbolLike(tokens[markerIdx - 1])) {
+            s = markerIdx - 1;
+        }
+        starts.push(s);
+    }
+
+    for (var m = 0; m < markers.length; m++) {
+        var recStart = starts[m];
+        var recEnd = (m === markers.length - 1) ? tokens.length : starts[m + 1];
+        var fields = tokens.slice(recStart, recEnd);
+        if (fields.length === 0) continue;
+        results.push(parseRecordFromFields(fields, defaultSymbol));
+    }
 
     return results;
 }
@@ -1185,7 +1259,9 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('import-parse-btn').addEventListener('click', function() {
         var text = document.getElementById('import-textarea').value;
         if (!text.trim()) return showToast('请先粘贴数据', 'error');
-        parsedImportResults = parseImportText(text);
+        var defaultSymbolEl = document.getElementById('import-default-symbol');
+        var defaultSymbol = defaultSymbolEl ? defaultSymbolEl.value.trim() : '';
+        parsedImportResults = parseImportText(text, defaultSymbol);
         renderImportPreview(parsedImportResults);
     });
 
