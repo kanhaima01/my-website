@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="10" fill="#0066ff"/>
-  <text x="24" y="32" text-anchor="middle" fill="white" font-family="sans-serif" font-weight="900" font-size="16">新杭</text>
+  <rect width="48" height="48" rx="12" fill="#3b82f6"/>
+  <path d="M12 32 L18 22 L24 28 L30 16 L36 20" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="36" cy="20" r="3" fill="#22c55e"/>
 </svg>
